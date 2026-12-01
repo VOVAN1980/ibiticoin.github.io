@@ -1,4 +1,4 @@
-/* js/wallet.js — PROD SAFE, uses existing wallet.html, no imports */
+/* js/wallet.js — PROD SAFE, no imports */
 (function () {
   "use strict";
 
@@ -12,11 +12,6 @@
     return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
   }
 
-  function goToWalletHtml() {
-    const u = new URL("/wallet.html", location.origin); // ✅ ТОЛЬКО wallet.html
-    u.searchParams.set("redirect", location.href);
-    location.href = u.toString();
-  }
 
   // keep old globals for other scripts
   window.selectedAccount = window.selectedAccount || null;
@@ -103,9 +98,7 @@
   async function connectWallet() {
     try {
       if (!(await window.ibitiChooseWallet())) return;
-      // если не внутри DApp браузера — на мобиле отправляем в wallet.html
       if (!window.ibitiWallet()) {
-        if (isMobile()) return goToWalletHtml();
         alert("Wallet provider not found. Open this page inside MetaMask/Trust wallet browser.");
         return;
       }

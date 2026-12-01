@@ -258,17 +258,7 @@
   // ===== wallet connect =====
 async function connectWallet() {
   if (!(await window.ibitiChooseWallet())) return;
-  // ✅ Mobile / no-injected-wallet path: отправляем в твой wallet.html
-  if (!window.ibitiWallet()) {
-    const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
-    if (isMobile) {
-      const u = new URL("/wallet.html", location.origin); // НЕ переименовываем: wallet.html
-      u.searchParams.set("redirect", location.href);      // вернёмся на эту же страницу/с параметрами
-      location.href = u.toString();
-      return;
-    }
-    throw new Error("No wallet detected. Open in MetaMask/Trust Wallet browser.");
-  }
+  if (!window.ibitiWallet()) return;
 
   // ✅ Normal path (desktop MetaMask / wallet in-app browser)
   await ensureChain();
@@ -300,19 +290,10 @@ async function connectWallet() {
 }
 
 async function addTokenToWallet() {
-  // ✅ если не внутри кошелька — на мобиле перекинем в wallet.html
-  if (!window.ibitiWallet()) {
-    const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
-    if (isMobile) {
-      const u = new URL("/wallet.html", location.origin);
-      u.searchParams.set("redirect", location.href);
-      location.href = u.toString();
-      return;
-    }
-    throw new Error("No wallet detected. Open in MetaMask/Trust Wallet browser.");
-  }
+  // Нет кошелька: то же окно выбора, что и у Connect wallet (на телефоне — открыть в приложении кошелька)
+  if (!window.ibitiWallet() && !(await window.ibitiChooseWallet())) return;
 
-  await window.ibitiWallet().request({
+  const added = await window.ibitiWallet().request({
     method: "wallet_watchAsset",
     params: {
       type: "ERC20",
@@ -320,12 +301,12 @@ async function addTokenToWallet() {
         address: net().ibiti,
         symbol: "IBITI",
         decimals: 8,
-        image: "https://ibiticoin.com/img/IBITI-512.png"
+        image: "https://www.ibiticoin.com/img/IBITI-512.png"
       }
     }
   });
 
-  toast("Token request sent to wallet.");
+  toast(added === false ? "IBITI was not added." : "IBITI added to your wallet.");
 }
 
   // ===== stats/progress =====
@@ -565,7 +546,12 @@ async function addTokenToWallet() {
 
     const btnAdd = $("addTokenBtn");
     if (btnAdd) btnAdd.addEventListener("click", () => {
-      addTokenToWallet().catch((e) => { console.error(e); toast("Add token failed."); });
+      addTokenToWallet().catch((e) => {
+        console.error(e);
+        if (e && e.code === 4001) return toast("Cancelled.");
+        const why = String((e && (e.shortMessage || e.message)) || "").slice(0, 120);
+        toast(why ? "Add token failed: " + why : "Add token failed.", 5000);
+      });
     });
 
     const btnBuy = $("promoBuyButton");

@@ -86,12 +86,6 @@
   async function connectWallet() {
     if (!(await window.ibitiChooseWallet())) return;
     if (!window.ibitiWallet()) {
-      if (/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "")) {
-        const u = new URL("/wallet.html", location.origin);
-        u.searchParams.set("redirect", location.href);
-        location.href = u.toString();
-        return;
-      }
       Swal.fire({ icon: "info", title: "No wallet found", text: "Install MetaMask or Trust Wallet, or open this page in the wallet's browser." });
       return;
     }
