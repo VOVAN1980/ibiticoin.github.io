@@ -286,7 +286,40 @@ async function connectWallet() {
   await updateReferralUI(addr);
 
   setPurchaseEnabled(true);
+  watchWallet();
   toast("Wallet connected.");
+}
+
+// Адрес, баланс IBITI и реферальная ссылка для аккаунта, без окон кошелька
+async function showAccount(addr) {
+  const addrEl = $("walletAddress");
+  if (addrEl) addrEl.textContent = addr;
+
+  setPurchaseEnabled(true);
+
+  try {
+    const { signer } = await getBrowserProviderSigner();
+    const token = new ethers.Contract(net().ibiti, ERC20_ABI, signer);
+    const dec = await token.decimals();
+    const bal = await token.balanceOf(addr);
+    const balEl = $("ibitiBalance");
+    if (balEl) balEl.textContent = `${fmt(bal, dec, 8)} IBITI`;
+  } catch (_) {}
+
+  updateReferralUI(addr).catch(() => {});
+}
+
+// Сменили аккаунт или сеть в кошельке: страница сразу показывает новый аккаунт
+const watchedWallets = new WeakSet();
+function watchWallet() {
+  const w = window.ibitiWallet();
+  if (!w || typeof w.on !== "function" || watchedWallets.has(w)) return;
+  watchedWallets.add(w);
+  w.on("accountsChanged", (accs) => {
+    if (accs && accs[0]) showAccount(accs[0]).catch(() => {});
+    else location.reload();
+  });
+  w.on("chainChanged", () => location.reload());
 }
 
 async function addTokenToWallet() {
@@ -649,27 +682,9 @@ async function addTokenToWallet() {
 
     // Init UI if wallet already connected (NO popups)
     window.ibitiWallet()?.request({ method: "eth_accounts" })
-      .then(async (accs) => {
-        if (!accs || !accs[0]) return;
-        const addr = accs[0];
-
-        const addrEl = $("walletAddress");
-        if (addrEl) addrEl.textContent = addr;
-
-        setPurchaseEnabled(true);
-
-        try {
-          const { signer } = await getBrowserProviderSigner();
-          const token = new ethers.Contract(net().ibiti, ERC20_ABI, signer);
-          const dec = await token.decimals();
-          const bal = await token.balanceOf(addr);
-          const balEl = $("ibitiBalance");
-          if (balEl) balEl.textContent = `${fmt(bal, dec, 8)} IBITI`;
-        } catch (_) {}
-
-        updateReferralUI(addr).catch(() => {});
-      })
+      .then((accs) => { if (accs && accs[0]) return showAccount(accs[0]); })
       .catch(() => {});
+    watchWallet();
 
     refreshStats().catch(() => {});
   }
