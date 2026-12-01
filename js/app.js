@@ -416,6 +416,12 @@ async function addTokenToWallet() {
     const usdtDec = await usdt.decimals();
     const amount = ethers.parseUnits(String(amtNum), usdtDec);
 
+    // Хватает ли USDT: без этого кошелёк попросит разрешение, а покупка потом упадёт
+    const usdtBal = await usdt.balanceOf(buyerAddr);
+    if (usdtBal < amount) {
+      throw new Error(`Not enough USDT: you have ${fmt(usdtBal, usdtDec, 2)}, need ${amtNum}.`);
+    }
+
     // Цена на момент нажатия: если она вырастет до покупки, контракт её отклонит
     const promo = new ethers.Contract(netCfg.promoRouter, PROMO_ABI, signer);
     const minOut = await promo.quoteBoughtAmount(amount);
