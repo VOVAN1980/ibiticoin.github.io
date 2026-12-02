@@ -320,13 +320,18 @@
             <tr><td colspan="2"><b>Market</b></td></tr>
             <tr><td>USDT (BSC)</td><td class="mono"><code>0x55d398326f99059fF775485246999027B3197955</code></td></tr>
             <tr><td>PancakeSwap V2 Router</td><td class="mono"><code>0x10ED43C718714eb63d5aA57B78B54704E256024E</code></td></tr>
-            <tr><td>IBITI/USDT Pool</td><td class="mono"><code>0x5b39C5A553a7355eb47368a9Af5ec5aDB5C7e9d3</code> <span class="small">(Pool is created when liquidity is added)</span></td></tr>
+            <tr><td>IBITI/USDT Pool</td><td class="mono"><code>0x5b39C5A553a7355eb47368a9Af5ec5aDB5C7e9d3</code> <span class="small">(opened 01.12.2026; LP tokens of the first liquidity burned)</span></td></tr>
 
             <tr><td colspan="2"><b>Operational wallets</b></td></tr>
             <tr><td>Liquidity wallet</td><td class="mono"><code>0xC00dC8E3F4647AAa4791AE58901eDDFE6095adA5</code></td></tr>
             <tr><td>Reserve wallet</td><td class="mono"><code>0x9d8dd8B2CFF7A17967fA0eF19eD5C0b3EBeFDe41</code></td></tr>
             <tr><td>Vesting contract owner</td><td class="mono"><code>0x1841DE9b1c8bF5244675896b0F4FF96C9331596f</code></td></tr>
             <tr><td>Burn address</td><td class="mono"><code>0x000000000000000000000000000000000000dEaD</code></td></tr>
+
+            <tr><td colspan="2"><b>Previous token contracts (paused, not used)</b></td></tr>
+            <tr><td>Paused on 01.11.2026</td><td class="mono"><code>0x47F2FFCb164b2EeCCfb7eC436Dfb3637a457B9bb</code></td></tr>
+            <tr><td>Paused on 29.11.2026</td><td class="mono"><code>0x5a9afF077690880Ff8A37942bdb2cC521916c7FF</code></td></tr>
+            <tr><td>Paused on 29.11.2026</td><td class="mono"><code>0xa83825e09d3bf6ABf64efc70F08AdDF81A7Ba196</code></td></tr>
 
             <tr><td colspan="2"><b>Modules</b></td></tr>
             <tr><td>NFT collection (IBITICollection)</td><td class="mono"><code>0x37F535AF03966CEFa35Bd6fe1d481831d9bc3a67</code></td></tr>
@@ -535,7 +540,7 @@
           <div class="kv">
             <b>The pool</b>
             <p class="small">
-              The pool address is known in advance, but the pool exists only once liquidity is added. It opens at $0.10.
+              The pool opened on 01.12.2026 at $0.10 with 100 IBITI and 10 USDT. The LP tokens of this first liquidity were sent to the burn address, so it cannot be withdrawn.
               After that the price moves with trading and can differ from the website price in either direction.
               The website sale does not read the pool, so trades in the pool cannot change what the website pays out.
             </p>
