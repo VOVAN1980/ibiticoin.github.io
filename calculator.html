@@ -223,6 +223,7 @@
 
   <!-- ethers (UMD) -->
   <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js" integrity="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQgi9B7zsMM" crossorigin="anonymous"></script>
+  <script src="js/read-rpc.js"></script>
 
   <script>
     // =========================
@@ -235,15 +236,6 @@
 
       USDT_DECIMALS: 18,
       IBITI_DECIMALS: 8,
-
-      // несколько RPC на выбор (часть может резаться CORS — поэтому список)
-      RPC_URLS: [
-        "https://bsc-rpc.publicnode.com",
-        "https://rpc.ankr.com/bsc",
-        "https://bsc-dataseed.binance.org/",
-        "https://bsc-dataseed1.binance.org/",
-        "https://bsc-dataseed2.binance.org/"
-      ],
 
       AUTO_REFRESH_MS: 30000
     };
@@ -280,7 +272,7 @@
         working: "Calculating using live Pancake price…",
         refreshed: "Price refreshed.",
         fetchFail: "Could not fetch live price.",
-        corsTip: "If you see CORS/RPC errors: easiest fix is a tiny proxy (Cloudflare Worker / Netlify Function) that fetches reserves server-side."
+        corsTip: "Retrying automatically…"
       },
       ru: {
         title: "Калькулятор инвестиций в IBITIcoin",
@@ -304,7 +296,7 @@
         working: "Считаю по текущей цене Pancake…",
         refreshed: "Цена обновлена.",
         fetchFail: "Не удалось получить живую цену.",
-        corsTip: "Если вылезают CORS/RPC ошибки: самый простой фикс — мини-прокси (Cloudflare Worker / Netlify Function), который читает резервы на сервере."
+        corsTip: "Повторяем запрос автоматически…"
       }
     };
 
@@ -342,28 +334,11 @@
     // Price engine
     // =========================
     const state = {
-      provider: null,
+      provider: window.IBITI_RPC.provider(56),
       price1e18: null,     // USDT per 1 IBITI * 1e18 (BigInt)
       reserves: null,      // {usdt, ibiti} BigInt
       updatedAt: 0
     };
-
-    async function getProvider(){
-      if (state.provider) return state.provider;
-
-      let lastErr = null;
-      for (const url of CFG.RPC_URLS){
-        try{
-          const p = new ethers.JsonRpcProvider(url);
-          await p.getBlockNumber(); // ping
-          state.provider = p;
-          return p;
-        }catch(e){
-          lastErr = e;
-        }
-      }
-      throw new Error(lastErr?.message || "No RPC available");
-    }
 
     function formatSmart(numStr){
       const n = Number(numStr);
@@ -399,8 +374,7 @@
     }
 
     async function fetchLivePrice(){
-      const provider = await getProvider();
-      const pair = new ethers.Contract(CFG.PAIR, PAIR_ABI, provider);
+      const pair = new ethers.Contract(CFG.PAIR, PAIR_ABI, state.provider);
 
       const [t0, t1, reserves] = await Promise.all([
         pair.token0(),
@@ -437,6 +411,7 @@
         (10n ** 18n) /
         (reserveIBITI * (10n ** BigInt(CFG.USDT_DECIMALS)));
 
+      if (price1e18 <= 0n) throw new Error("Price unavailable");
       state.price1e18 = price1e18;
       state.reserves = { usdt: reserveUSDT, ibiti: reserveIBITI };
       state.updatedAt = Date.now();
@@ -447,7 +422,7 @@
 
     async function ensureFreshPrice(){
       if (state.price1e18 && (Date.now() - state.updatedAt) < 15000) return state.price1e18;
-      return await fetchLivePrice();
+      return (await refresh()) ? state.price1e18 : null;
     }
 
     function slippageBps(){
@@ -472,6 +447,7 @@
 
       setResult(T.working, true);
       const price1e18 = await ensureFreshPrice();
+      if (price1e18 === null) return;
 
       const bps = slippageBps();
       const factor = BigInt(10000 - bps);
@@ -517,17 +493,19 @@
       }
     }
 
-    async function refresh(){
+    const refresh = window.IBITI_RPC.recover(async () => {
+      await fetchLivePrice();
       $("corsTip").innerText = "";
-      try{
-        await fetchLivePrice();
-        setResult(T.refreshed, true);
-      }catch(e){
-        console.error(e);
-        setResult(`${T.fetchFail} ${e?.message || ""}`, false);
-        $("corsTip").innerText = T.corsTip;
-      }
-    }
+      if (!$("result").innerText || $("result").classList.contains("error")) setResult(T.refreshed);
+    }, (_, retry) => {
+      state.price1e18 = null;
+      state.reserves = null;
+      $("pricePill").innerText = `${T.price}: —`;
+      $("updatedPill").innerText = `${T.updated}: —`;
+      $("reservesLine").innerText = "";
+      setResult(T.fetchFail, false);
+      $("corsTip").innerText = retry ? T.corsTip : "";
+    });
 
     function clearAll(){
       $("usdInput").value = "";
@@ -543,7 +521,7 @@
     $("btnCalc").addEventListener("click", () => calc().catch(err => {
       console.error(err);
       setResult(`${T.fetchFail} ${err?.message || ""}`, false);
-      $("corsTip").innerText = T.corsTip;
+      $("corsTip").innerText = "";
     }));
 
     $("btnRefresh").addEventListener("click", refresh);

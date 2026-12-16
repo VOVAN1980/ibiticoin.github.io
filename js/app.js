@@ -62,12 +62,6 @@
     return !!(accs && accs[0]);
   }
 
-  async function currentAccount() {
-    if (!window.ibitiWallet()) return null;
-    const accs = await window.ibitiWallet().request({ method: "eth_accounts" });
-    return accs && accs[0] ? accs[0] : null;
-  }
-
   // ===== ABI =====
   const ERC20_ABI = [
     "function decimals() view returns (uint8)",
@@ -155,9 +149,7 @@
 
   // ===== provider helpers =====
   function getReadProvider() {
-    const rpc = net().rpcUrls && net().rpcUrls[0] ? net().rpcUrls[0] : null;
-    if (!rpc) throw new Error("RPC not set in config for this network.");
-    return new ethers.JsonRpcProvider(rpc);
+    return window.IBITI_RPC.provider(net().chainIdDec);
   }
 
   async function ensureChain() {
@@ -197,32 +189,48 @@
   }
 
   // ===== on-chain purchase detect (logs) =====
+  let historyCursor = null;
   async function checkPurchasedOnchain(account) {
     const netCfg = net();
     if (!netCfg.promoRouter || !isAddr(netCfg.promoRouter) || !account) return false;
 
-    const rp = getReadProvider();
+    const rp = window.IBITI_RPC.provider(netCfg.chainIdDec, true);
     const iface = new ethers.Interface([
       "event PromoBuy(address indexed buyer, address indexed referrer, uint256 paymentAmount, uint256 boughtAmount, uint256 bonusAmount, uint256 refAmount)"
     ]);
     const topic0 = iface.getEvent("PromoBuy").topicHash;
     const topic1 = ethers.zeroPadValue(account, 32);
 
-    const toBlock = await rp.getBlockNumber();
-    const scan = Number(netCfg.logScanBlocks || 200000);
-    const fromBlock = Math.max(0, toBlock - scan);
+    // Keep progress across outages, without sharing it between accounts.
+    if (!historyCursor || historyCursor.account !== account) {
+      const latest = await rp.getBlockNumber();
+      if (account !== displayedAccount) return false;
+      const scan = Number(netCfg.logScanBlocks || 200000);
+      historyCursor = { account, next: latest, fromBlock: Math.max(0, latest - scan) };
+    }
+    const cursor = historyCursor;
 
-    const logs = await rp.getLogs({
-      address: netCfg.promoRouter,
-      fromBlock,
-      toBlock,
-      topics: [topic0, topic1]
-    });
-
-    return Array.isArray(logs) && logs.length > 0;
+    // Public RPCs limit the range. Search newest first, stopping on the first purchase.
+    while (cursor.next >= cursor.fromBlock) {
+      const logs = await rp.getLogs({
+        address: netCfg.promoRouter,
+        fromBlock: Math.max(cursor.fromBlock, cursor.next - 9999),
+        toBlock: cursor.next,
+        topics: [topic0, topic1]
+      });
+      if (account !== displayedAccount) return false;
+      if (cursor !== historyCursor) return null;
+      if (logs.length) {
+        historyCursor = null;
+        return true;
+      }
+      cursor.next -= 10000;
+    }
+    historyCursor = null;
+    return false;
   }
 
-  async function updateReferralUI(account) {
+  async function updateReferralUI(account, confirmed = false) {
     const netCfg = net();
     const input = $("referralLink");
     const copyBtn = $("copyMyReferralLink");
@@ -232,16 +240,17 @@
     if (input) input.value = "";
     if (!account) return;
 
-    let purchased = false;
-    try { purchased = localStorage.getItem(lsKey(netCfg.chainIdDec, account)) === "1"; } catch (_) {}
+    let purchased = confirmed;
+    if (!purchased) {
+      try { purchased = localStorage.getItem(lsKey(netCfg.chainIdDec, account)) === "1"; } catch (_) {}
+    }
 
     if (!purchased) {
-      try {
-        purchased = await checkPurchasedOnchain(account);
-        if (purchased) {
-          try { localStorage.setItem(lsKey(netCfg.chainIdDec, account), "1"); } catch (_) {}
-        }
-      } catch (_) {}
+      purchased = await checkPurchasedOnchain(account);
+      if (account !== displayedAccount || purchased === null) return;
+      if (purchased) {
+        try { localStorage.setItem(lsKey(netCfg.chainIdDec, account), "1"); } catch (_) {}
+      }
     }
 
     if (purchased) {
@@ -267,46 +276,43 @@ async function connectWallet() {
   const addr = accounts && accounts[0] ? accounts[0] : null;
   if (!addr) throw new Error("No account returned by wallet.");
 
-  const addrEl = $("walletAddress");
-  if (addrEl) addrEl.textContent = addr;
-
-  const { signer } = await getBrowserProviderSigner();
-
-  // token balance
-  const token = new ethers.Contract(net().ibiti, ERC20_ABI, signer);
-
-  let dec = 8;
-  try { dec = await token.decimals(); } catch (_) {}
-
-  const bal = await token.balanceOf(addr);
-
-  const balEl = $("ibitiBalance");
-  if (balEl) balEl.textContent = `${fmt(bal, dec, 8)} IBITI`;
-
-  await updateReferralUI(addr);
-
-  setPurchaseEnabled(true);
+  await showAccount(addr);
   watchWallet();
   toast("Wallet connected.");
 }
 
-// Адрес, баланс IBITI и реферальная ссылка для аккаунта, без окон кошелька
+let displayedAccount = null;
+const refreshBalance = window.IBITI_RPC.recover(async () => {
+  const addr = displayedAccount;
+  if (!addr) return;
+  const token = new ethers.Contract(net().ibiti, ERC20_ABI, getReadProvider());
+  const [dec, balance] = await Promise.all([token.decimals(), token.balanceOf(addr)]);
+  if (addr === displayedAccount) $("ibitiBalance").textContent = `${fmt(balance, dec, 8)} IBITI`;
+}, (_, retry) => {
+  $("ibitiBalance").textContent = retry ? "Retrying…" : "Unavailable";
+});
+
+const refreshReferral = window.IBITI_RPC.recover(async () => {
+  const account = displayedAccount;
+  await updateReferralUI(account);
+  if (account === displayedAccount) $("historyStatus").textContent = "";
+}, (_, retry) => {
+  $("historyStatus").textContent = retry ? "Checking purchases again shortly…" : "Purchase history unavailable.";
+});
+
 async function showAccount(addr) {
-  const addrEl = $("walletAddress");
-  if (addrEl) addrEl.textContent = addr;
-
+  const changed = addr !== displayedAccount;
+  displayedAccount = addr;
+  $("walletAddress").textContent = addr;
   setPurchaseEnabled(true);
-
-  try {
-    const { signer } = await getBrowserProviderSigner();
-    const token = new ethers.Contract(net().ibiti, ERC20_ABI, signer);
-    const dec = await token.decimals();
-    const bal = await token.balanceOf(addr);
-    const balEl = $("ibitiBalance");
-    if (balEl) balEl.textContent = `${fmt(bal, dec, 8)} IBITI`;
-  } catch (_) {}
-
-  updateReferralUI(addr).catch(() => {});
+  if (changed) {
+    historyCursor = null;
+    $("ibitiBalance").textContent = "—";
+    setReferralUnlocked(false);
+    $("referralLink").value = "";
+  }
+  refreshReferral(changed);
+  await refreshBalance(changed);
 }
 
 // Сменили аккаунт или сеть в кошельке: страница сразу показывает новый аккаунт
@@ -353,7 +359,11 @@ async function addTokenToWallet() {
     }
   }
 
-  async function refreshStats() {
+  const refreshStats = window.IBITI_RPC.recover(loadStats, (_, retry) => {
+    $("lastUpdated").textContent = retry ? "Statistics unavailable. Retrying automatically…" : "Could not read sale statistics.";
+  });
+
+  async function loadStats() {
     setNetBadge();
 
     const netCfg = net();
@@ -374,18 +384,15 @@ async function addTokenToWallet() {
     const promo = new ethers.Contract(netCfg.promoRouter, PROMO_ABI, rp);
     const ibiti = new ethers.Contract(netCfg.ibiti, ERC20_ABI, rp);
 
-    const ibitiDec = await ibiti.decimals();
-    const routerBal = await ibiti.balanceOf(netCfg.promoRouter);
-
-    const stats = await promo.getStats();
+    const usdt = new ethers.Contract(netCfg.usdt, ERC20_ABI, rp);
+    const [ibitiDec, routerBal, stats, remaining, active, bonusBps, minPay, usdtDec] = await Promise.all([
+      ibiti.decimals(), ibiti.balanceOf(netCfg.promoRouter), promo.getStats(), promo.poolRemaining(),
+      promo.promoActive(), promo.bonusBps(), promo.minPaymentAmount(), usdt.decimals()
+    ]);
     const bonusPoolTotal = stats[0];
     const bonusSpent = stats[1];
     const refSpent = stats[2];
     const spentTotal = bonusSpent + refSpent;
-
-    let remaining;
-    try { remaining = await promo.poolRemaining(); }
-    catch { remaining = routerBal; }
 
     let pct = NaN;
     if (bonusPoolTotal > 0n) {
@@ -401,12 +408,6 @@ async function addTokenToWallet() {
 
     setText("routerAddr", netCfg.promoRouter);
     setText("lastUpdated", `Updated: ${nowStr()}`);
-
-    const active = await promo.promoActive();
-    const bonusBps = await promo.bonusBps();
-    const minPay = await promo.minPaymentAmount();
-    const usdt = new ethers.Contract(netCfg.usdt, ERC20_ABI, rp);
-    const usdtDec = await usdt.decimals();
 
     const infoEl = $("minPayInfo");
     if (infoEl) {
@@ -460,16 +461,9 @@ async function addTokenToWallet() {
     const minOut = await promo.quoteBoughtAmount(amount);
 
     // ✅ approve ONLY if needed (cuts confirmations)
-    const needApprove = async () => {
-      try {
-        const cur = await usdt.allowance(buyerAddr, netCfg.promoRouter);
-        return cur < amount;
-      } catch (_) {
-        return true;
-      }
-    };
-
-    if (await needApprove()) {
+    // Do not request approval when the wallet couldn't read the allowance.
+    const allowance = await usdt.allowance(buyerAddr, netCfg.promoRouter);
+    if (allowance < amount) {
       toast("Approve USDT…");
       const txA = await usdt.approve(netCfg.promoRouter, amount);
       await txA.wait();
@@ -491,8 +485,7 @@ async function addTokenToWallet() {
       const url =
         `/receipt.html?net=${encodeURIComponent(netKey)}` +
         `&tx=${encodeURIComponent(txB.hash)}` +
-        `&buyer=${encodeURIComponent(buyerAddr)}` +
-        `&paid=${encodeURIComponent(String(amtNum))}`;
+        `&buyer=${encodeURIComponent(buyerAddr)}`;
       window.openReceiptModal && window.openReceiptModal(url);
     } catch (e) {
       console.warn("Show receipt failed:", e);
@@ -500,14 +493,18 @@ async function addTokenToWallet() {
 
     // mark referral unlocked
     try {
-      const acc = await currentAccount();
-      if (acc) localStorage.setItem(lsKey(net().chainIdDec, acc), "1");
-      await updateReferralUI(acc);
+      try { localStorage.setItem(lsKey(netCfg.chainIdDec, buyerAddr), "1"); } catch (_) {}
+      if (displayedAccount?.toLowerCase() === buyerAddr.toLowerCase()) {
+        historyCursor = null;
+        await updateReferralUI(displayedAccount, true);
+        $("historyStatus").textContent = "";
+        refreshBalance(true);
+      }
     } catch (_) {}
 
     toast("Done!");
     // ❌ НЕ дергаем connectWallet() снова — это и давало лишние запросы/окна
-    await refreshStats().catch(() => {});
+    await refreshStats();
   }
 
   // ===== Regular buy (Pancake modal) =====
@@ -608,7 +605,7 @@ async function addTokenToWallet() {
 
     const btnRefresh = $("refreshStatsBtn");
     if (btnRefresh) btnRefresh.addEventListener("click", () => {
-      refreshStats().catch((e) => { console.error(e); toast("Refresh failed."); });
+      refreshStats();
     });
 
     const copyBtn = $("copyMyReferralLink");
@@ -686,11 +683,12 @@ async function addTokenToWallet() {
       .catch(() => {});
     watchWallet();
 
-    refreshStats().catch(() => {});
+    refreshStats();
   }
 
   document.addEventListener("DOMContentLoaded", wire);
 
+  window.connectWallet = connectWallet;
   window.IBITI_APP = {
     connectWallet,
     refreshStats,

@@ -273,6 +273,7 @@
   </div>
 
 <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js" integrity="sha384-NRAZj94DQk3dgtsOZzVYHbYVV1DFkF5QhL5RRxF0ILZLi6OQ7CsMlun748D42JbO" crossorigin="anonymous"></script>
+<script src="js/read-rpc.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js" integrity="sha384-UbfRVKN3/elS1r7JcK2FhmPP+KlJ4CvYwbyYD7tH+uTkbT9bNJr9eJeQ0FoFbAgz" crossorigin="anonymous"></script>
 <script type="module">
   const { ethers, htmlToImage } = window;
@@ -283,30 +284,25 @@
   const tx = (qs.get("tx") || "").trim();
   const buyer = (qs.get("buyer") || "").trim();
   const netKey = (qs.get("net") || "mainnet").toLowerCase();
-  const paidHint = (qs.get("paid") || "").trim();
 
   const NETS = {
     mainnet: {
       name: "BNB Smart Chain",
-      rpc: "https://bsc-dataseed.binance.org/",
+      chainId: 56,
       explorer: "https://bscscan.com",
       usdt: "0x55d398326f99059fF775485246999027B3197955",
-      ibiti: "0x71b552D3503fe20610aaA470A96E1838fae8381A",
-      ibitiDecDefault: 8,
-      usdtDecDefault: 18
+      ibiti: "0x71b552D3503fe20610aaA470A96E1838fae8381A"
     },
     testnet: {
       name: "BNB Smart Chain Testnet",
-      rpc: "https://data-seed-prebsc-1-s1.binance.org:8545/",
+      chainId: 97,
       explorer: "https://testnet.bscscan.com",
       usdt: "0xe4221B295012D583347d400BA28f5783d61c7E13",
-      ibiti: "0x4D641C74529B39e3C4Cc996B5b5be47A0B61dD0C",
-      ibitiDecDefault: 8,
-      usdtDecDefault: 18
+      ibiti: "0x4D641C74529B39e3C4Cc996B5b5be47A0B61dD0C"
     }
   };
 
-  const net = NETS[netKey] || NETS.mainnet;
+  const net = Object.hasOwn(NETS, netKey) ? NETS[netKey] : NETS.mainnet;
 
   function setStatus(s){ $("status").textContent = s; }
   function setErr(s){ $("error").innerHTML = s ? `<span class="err">${s}</span>` : ""; }
@@ -357,23 +353,9 @@
     return `${net.explorer}/tx/${hash}`;
   }
 
-  async function getDecimals(provider, token, fallback){
-    try{
-      const erc20 = new ethers.Contract(token, ["function decimals() view returns (uint8)"], provider);
-      return Number(await erc20.decimals());
-    }catch(_){
-      return fallback;
-    }
-  }
-
-  async function pollReceipt(provider, hash, ms=120000){
-    const t0 = Date.now();
-    while(Date.now() - t0 < ms){
-      const r = await provider.getTransactionReceipt(hash);
-      if (r) return r;
-      await new Promise(res=>setTimeout(res, 2000));
-    }
-    return null;
+  async function getDecimals(provider, token){
+    const erc20 = new ethers.Contract(token, ["function decimals() view returns (uint8)"], provider);
+    return Number(await erc20.decimals());
   }
 
   async function decodeAmounts(receipt, buyerAddr, usdtAddr, ibitiAddr, usdtDec, ibitiDec){
@@ -397,6 +379,7 @@
       if (addr === i && to === b) ibitiIn.push(val);
     }
 
+    if (!paid || !ibitiIn.length) throw new Error("No matching purchase transfers");
     ibitiIn.sort((a,b)=> (a>b ? -1 : a<b ? 1 : 0));
     let market = 0n, bonus = 0n, total = 0n;
 
@@ -483,46 +466,48 @@ try {
     }
   };
 
-  if (paidHint) $("paid").textContent = paidHint;
-
-  if (!tx || !/^0x[0-9a-fA-F]{64}$/.test(tx)) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(tx) || !Object.hasOwn(NETS, netKey)) {
     setStatus("ERROR");
-    setErr("Missing or invalid tx hash in URL (?tx=0x...)");
-    throw new Error("bad tx");
-  }
-
-  setStatus("PENDING");
-  const provider = new ethers.JsonRpcProvider(net.rpc);
-
-  const usdtDec = await getDecimals(provider, net.usdt, net.usdtDecDefault);
-  const ibitiDec = await getDecimals(provider, net.ibiti, net.ibitiDecDefault);
-
-  const receipt = await pollReceipt(provider, tx, 120000);
-  if (!receipt) {
-    setStatus("PENDING");
-    setErr("Transaction is not confirmed yet. Refresh this page in a moment.");
+    setErr("Invalid network or transaction hash.");
   } else {
-    setStatus("DONE");
-    try{
-      const blk = await provider.getBlock(receipt.blockNumber);
-      if (blk?.timestamp) $("date").textContent = fmtDate(blk.timestamp);
-    }catch(_){}
+    setStatus("PENDING");
+    const provider = window.IBITI_RPC.provider(net.chainId);
+    const started = Date.now();
+    const refresh = window.IBITI_RPC.recover(async () => {
+      const receipt = await provider.getTransactionReceipt(tx);
+      setErr("");
+      if (!receipt) {
+        setStatus("PENDING");
+        const slow = Date.now() - started > 120000;
+        if (slow) setErr("Waiting for confirmation. Checking automatically…");
+        setTimeout(refresh, slow ? 30000 : 2500);
+        return;
+      }
+      if (receipt.status !== 1) {
+        setStatus("FAILED");
+        setErr("The transaction failed on the blockchain.");
+        return;
+      }
 
-    try{
-      const amounts = await decodeAmounts(
-        receipt,
-        (buyer||"0x0000000000000000000000000000000000000000"),
-        net.usdt, net.ibiti,
-        usdtDec, ibitiDec
-      );
+      const [usdtDec, ibitiDec, block] = await Promise.all([
+        getDecimals(provider, net.usdt), getDecimals(provider, net.ibiti),
+        provider.getBlock(receipt.blockNumber)
+      ]);
+      const amounts = await decodeAmounts(receipt, buyer || receipt.from, net.usdt, net.ibiti, usdtDec, ibitiDec);
+      $("date").textContent = fmtDate(block.timestamp);
+      $("buyer").textContent = buyer || receipt.from;
+      $("refLink").textContent = buildReferralLink(buyer || receipt.from);
       $("paid").textContent = amounts.paidStr;
       $("market").textContent = amounts.marketStr;
       $("bonus").textContent = amounts.bonusStr;
       $("total").textContent = amounts.totalStr;
       $("price").textContent = amounts.priceStr;
-    }catch(_){
-      setErr("Receipt loaded, but amounts decoding failed.");
-    }
+      setStatus("DONE");
+    }, (_, retry) => {
+      setStatus(retry ? "CHECKING" : "ERROR");
+      setErr(retry ? "Connection interrupted. Checking automatically…" : "Could not read the receipt.");
+    });
+    refresh();
   }
 </script>
 </body>

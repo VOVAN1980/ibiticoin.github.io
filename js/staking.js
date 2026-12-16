@@ -139,8 +139,19 @@
 
   // ===== Reading =====
 
-  async function refresh() {
-    [paused, minStake, freeRewards] = await Promise.all([read.paused(), read.minStake(), read.freeRewards()]);
+  let dataReady = false;
+  const refresh = window.IBITI_RPC.recover(loadStaking, (_, retry) => {
+    dataReady = false;
+    $("connectWalletBtn").disabled = true;
+    $("stakeList").inert = true;
+    $("stakeBtn").disabled = true;
+    notice(retry ? "Staking data unavailable. Retrying automatically…" : "Could not read the staking contract.");
+  });
+
+  async function loadStaking() {
+    [paused, minStake, freeRewards, windowSeconds] = await Promise.all([
+      read.paused(), read.minStake(), read.freeRewards(), read.CLAIM_WINDOW()
+    ]);
     $("poolFree").textContent = fmt(freeRewards);
     $("minStake").textContent = fmt(minStake);
     notice(paused ? "<b>New stakes and renewals are paused.</b> If you have a stake, you can still withdraw it." : "");
@@ -153,6 +164,9 @@
       $("stakedTotal").textContent = fmt(staked);
       await renderStakes();
     }
+    dataReady = true;
+    $("stakeList").inert = false;
+    $("connectWalletBtn").disabled = false;
     updateStakeForm();
   }
 
@@ -174,7 +188,7 @@
       $("previewOnTime").textContent = fmt(amount + delta);
       $("previewEarly").textContent = fmt(amount - delta);
     }
-    $("stakeBtn").disabled = !isAddr(stakingAddress) || paused || !account || !ready;
+    $("stakeBtn").disabled = !dataReady || !isAddr(stakingAddress) || paused || !account || !ready;
   }
 
   // ===== Your stakes =====
@@ -232,6 +246,7 @@
 
   async function onStake(e) {
     e.preventDefault();
+    if (!dataReady || $("stakeBtn").disabled) return;
     const amount = parseAmount($("stakeAmount").value);
     const months = Number($("stakeDuration").value);
     if (amount < minStake) return Swal.fire({ icon: "warning", title: "Amount too small", text: `The minimum stake is ${fmt(minStake)}.` });
@@ -308,11 +323,8 @@
       notice("<b>Staking is not open yet.</b> It starts once the contract is deployed. Follow announcements on the official website and channels only.");
       return;
     }
-    const rp = new ethers.JsonRpcProvider(net.rpcUrls[0]);
+    const rp = window.IBITI_RPC.provider(net.chainIdDec);
     read = new ethers.Contract(stakingAddress, STAKING_ABI, rp);
-    windowSeconds = await read.CLAIM_WINDOW();
-    await refresh();
-    $("connectWalletBtn").disabled = false;
 
     $("connectWalletBtn").addEventListener("click", () => connectWallet().catch(showError));
     $("stakeForm").addEventListener("submit", onStake);
@@ -320,15 +332,19 @@
     $("stakeDuration").addEventListener("change", updateStakeForm);
     $("stakeList").addEventListener("click", (e) => {
       const action = e.target && e.target.dataset && e.target.dataset.action;
-      if (!action) return;
+      if (!dataReady || !action) return;
       const box = e.target.closest("[data-id]");
       const id = Number(box.dataset.id);
-      (action === "unstake" ? onUnstake(id) : onRenew(id, box)).catch(showError);
+      (action === "unstake" ? onUnstake(id) : onRenew(id, box)).catch(error => {
+        if (error?.code === "READ_UNAVAILABLE") return refresh();
+        return showError(error);
+      });
     });
     if (window.ibitiWallet() && window.ibitiWallet().on) {
       window.ibitiWallet().on("accountsChanged", () => location.reload());
       window.ibitiWallet().on("chainChanged", () => location.reload());
     }
+    await refresh();
   }
 
   document.addEventListener("DOMContentLoaded", () => {

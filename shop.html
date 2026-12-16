@@ -1068,6 +1068,7 @@ h1, h2, h3, .card-title, .promo-title, .shop-item h3{
 <!-- Referral -->
 <section aria-label="Referral program" class="card">
 <h2 class="card-title" style="text-align:center;">Referral program</h2>
+<div id="historyStatus" role="status"></div>
 <div class="ref-text">
         Buy at least <strong>$10 (USDT)</strong> and get <strong>+10% IBITI</strong> as a bonus.<br/>
         After your first purchase you will receive a personal referral link.<br/>
@@ -1258,6 +1259,7 @@ h1, h2, h3, .card-title, .promo-title, .shop-item h3{
   <!-- Libraries -->
 <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js" integrity="sha384-NRAZj94DQk3dgtsOZzVYHbYVV1DFkF5QhL5RRxF0ILZLi6OQ7CsMlun748D42JbO" crossorigin="anonymous"></script>
 
+<script src="js/read-rpc.js"></script>
 <script src="js/config.js"></script>
 
 <script>
@@ -1413,10 +1415,9 @@ if (nativeBtn) {
   wireModalButtons();
 })();
 </script>
-<script src="js/wallet.js?v=3"></script>
-  
+
 <script src="js/receiptModal.js"></script> 
-<script src="js/app.js"></script>
+<script src="js/app.js?v=rpc2"></script>
 <script src="js/xmas.js"></script>
 
 <div id="toast"></div>

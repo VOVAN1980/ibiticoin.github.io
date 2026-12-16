@@ -104,8 +104,14 @@
 
   // ===== Reading =====
 
-  async function refresh() {
+  const refresh = window.IBITI_RPC.recover(loadCatalog, (_, retry) => {
+    document.querySelectorAll('[data-role="buy"]').forEach(button => { button.disabled = true; });
+    notice(retry ? "Prices unavailable. Retrying automatically…" : "Could not read the NFT catalog.");
+  });
+
+  async function loadCatalog() {
     const [[prices, minted, maxSupply], paused] = await Promise.all([read.catalog(), read.paused()]);
+    notice("");
     prices.forEach((price, i) => {
       const box = cardEl(i + 1);
       if (!box) return;
@@ -163,15 +169,18 @@
     }
     if (!isAddr(net.nftSale)) return;
 
-    const rp = new ethers.JsonRpcProvider(net.rpcUrls[0]);
+    const rp = window.IBITI_RPC.provider(net.chainIdDec);
     read = new ethers.Contract(net.nftSale, SALE_ABI, rp);
-    await refresh();
 
     $("nftGallery").addEventListener("click", (e) => {
       const button = e.target.closest('[data-role="buy"]');
       if (!button || button.disabled) return;
-      onBuy(Number(button.closest("[data-card]").dataset.card)).catch(showError);
+      onBuy(Number(button.closest("[data-card]").dataset.card)).catch(error => {
+        if (error?.code === "READ_UNAVAILABLE") return refresh();
+        return showError(error);
+      });
     });
+    await refresh();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
